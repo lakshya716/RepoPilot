@@ -58,3 +58,13 @@ The hosted site does not run a backend. Use this companion instead of the labeli
 - For PostgreSQL, export those settings plus a random URL-safe DB_PASSWORD and run `docker compose up --build -d`. The Compose configuration requires KEY_FILE even in capture mode. Run `docker compose exec webhook node replay.mjs owner/repo` or `node replay.mjs owner/repo` with local SQLite.
 - Replay compares predictions made at the first observed unlabeled snapshot to the latest captured labels. It uses earlier snapshots only. Missing events, automated labels and same-second edits can bias results. Use capture-only mode for evaluations.
 - This experimental service retains public titles, bodies and labels on disk. Protect backups and purge stale data. Deletion or transfer of an issue clears the repository sample. Removal events purge listed repositories. Monitor delivery failures and redeliver manually. No durable retry queue or shared dashboard is included.
+
+## Render trial deployment
+
+Use render.yaml as a Blueprint for a free Docker service and internal PostgreSQL database. Free Render PostgreSQL expires after 30 days. Export history before expiry. Free web services sleep when idle and cold starts may cause missed webhook deliveries. Check GitHub App delivery logs and redeliver failures. Keep the Actions workflow as the only label writer during the trial.
+
+Verify GET /healthz responds 200, then configure the GitHub App to send Issues events to the service URL plus /webhook using the generated WEBHOOK_SECRET. Install only on the intended public repository. No App private key is needed for capture-only mode.
+
+## Verify automatic labeling
+
+Inspect [a successful labeling run](https://github.com/lakshya716/RepoPilot/actions/runs/50757795421) and [its issue](https://github.com/lakshya716/RepoPilot/issues/1). For a new test, use an unlabeled issue with Documentation in its title. Expect documentation if that label exists. Check Actions → RepoPilot triage for a skipped issue, missing write permissions or disabled workflows. The GitHub App is independent of this test.

@@ -61,6 +61,7 @@ test('signed webhook snapshots and time-ordered evaluation',async t=>{
  const server=createServer(listener(store,'demo',new Set()))
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
  t.after(()=>server.close())
+ assert.equal((await fetch('http://127.0.0.1:'+server.address().port+'/healthz')).status,200)
  async function send(number,labels,at,secret='demo'){
    const body=JSON.stringify({repository:{full_name:'a/b',private:false},issue:{number,labels:labels.map(name=>({name})),updated_at:at,title:'Login fails after refresh'}})
    const sig=createHmac('sha256',secret).update(body).digest('hex')

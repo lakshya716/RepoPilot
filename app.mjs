@@ -45,6 +45,7 @@ async function installationToken(event){
 export function listener(store,secret,allow){
   return async(req,res)=>{
     function finish(status){res.writeHead(status);res.end()}
+    if(req.method==='GET'&&req.url==='/healthz')return finish(200)
     if(req.method!=='POST'||req.url!=='/webhook')return finish(404)
     try{
       const parts=[]
@@ -75,5 +76,5 @@ export function listener(store,secret,allow){
 if(import.meta.main){
   if(!env.WEBHOOK_SECRET)throw Error('Set WEBHOOK_SECRET')
   const store=await openStore(env.DATABASE_URL)
-  createServer(listener(store,env.WEBHOOK_SECRET,new Set((env.APPLY_REPOS||'').split(',')))).listen(8787,env.BIND||'127.0.0.1')
+  createServer(listener(store,env.WEBHOOK_SECRET,new Set((env.APPLY_REPOS||'').split(',')))).listen(Number(env.PORT||8787),env.BIND||'127.0.0.1')
 }
