@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - history:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  webhook:
+    build:
+      context: .
+      dockerfile: Backend.Dockerfile
+    environment:
+      DATABASE_URL: postgres://postgres:${DB_PASSWORD}@db/postgres
+      BIND: 0.0.0.0
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET}
+      APP_ID: ${APP_ID:-}
+      KEY_FILE: /run/secrets/app_key
+      APPLY_REPOS: ${APPLY_REPOS:-}
+    secrets: [app_key]
+    ports: ["127.0.0.1:8787:8787"]
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  history:
+secrets:
+  app_key:
+    file: ${KEY_FILE:?set KEY_FILE}

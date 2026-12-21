@@ -46,8 +46,15 @@ Each scan samples up to 300 recent issues and PRs combined, skips PRs and reads 
 
 Add a failing example in test.mjs, edit triage.mjs, run node build.mjs and rerun tests. Submit a PR describing the changed recommendation. Use fictional reports and omit credentials. Report security concerns privately through GitHub if available.
 
-## Roadmap
+## Optional draft replies
 
-Future work includes a multi-tenant GitHub App, versioned snapshots and shared review queues.
+Run `node brief.mjs owner/repo 123 ollama` with a local Ollama server and llama3.2 installed. Set MODEL to choose another model. Selecting openai instead requires OPENAI_API_KEY and sends the public issue title, up to 4,000 body characters and related titles to OpenAI, with usage billed to your account. Review output locally. Neither provider can post replies.
 
-Apache-2.0
+## Optional GitHub App and historical evaluation
+
+The hosted site does not run a backend. Use this companion instead of the labeling workflow if you need persistent history. Node 24.12 or newer is recommended. Register a GitHub App for selected public repositories with Issues read access (write only for auto-labeling), subscribe to Issues, and point its webhook to your own HTTPS reverse proxy forwarding /webhook to 127.0.0.1:8787. Configure a long random WEBHOOK_SECRET on both sides. Keep keys outside the repository.
+
+- Run `node app.mjs` for local SQLite in memory.sqlite. Default is capture only. Set APP_ID and KEY_FILE (private PEM path) and comma-separated APPLY_REPOS (exact owner/repo names) to enable new issue labeling. Install only on repositories you administer.
+- For PostgreSQL, export those settings plus a random URL-safe DB_PASSWORD and run `docker compose up --build -d`. The Compose configuration requires KEY_FILE even in capture mode. Run `docker compose exec webhook node replay.mjs owner/repo` or `node replay.mjs owner/repo` with local SQLite.
+- Replay compares predictions made at the first observed unlabeled snapshot to the latest captured labels. It uses earlier snapshots only. Missing events, automated labels and same-second edits can bias results. Use capture-only mode for evaluations.
+- This experimental service retains public titles, bodies and labels on disk. Protect backups and purge stale data. Deletion or transfer of an issue clears the repository sample. Removal events purge listed repositories. Monitor delivery failures and redeliver manually. No durable retry queue or shared dashboard is included.

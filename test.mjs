@@ -50,3 +50,30 @@ test('automation previews, applies one existing label and skips repeats',async()
  assert.equal(await run('a/b',1,request,true),'Added bug')
  assert.equal(await run('a/b',1,request,true),'Skipped')
 })
+
+import {listener,openStore} from './app.mjs'
+import {replay} from './replay.mjs'
+import {createServer} from 'node:http'
+import {createHmac} from 'node:crypto'
+test('signed webhook snapshots and time-ordered evaluation',async t=>{
+ process.env.DB_PATH=':memory:'
+ const store=await openStore()
+ const server=createServer(listener(store,'demo',new Set()))
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(()=>server.close())
+ async function send(number,labels,at,secret='demo'){
+   const body=JSON.stringify({repository:{full_name:'a/b',private:false},issue:{number,labels:labels.map(name=>({name})),updated_at:at,title:'Login fails after refresh'}})
+   const sig=createHmac('sha256',secret).update(body).digest('hex')
+   return (await fetch('http://127.0.0.1:'+server.address().port+'/webhook',{method:'POST',body,headers:{'x-github-event':'issues','x-hub-signature-256':'sha256='+sig}})).status
+ }
+ assert.equal(await send(1,[],'0','wrong'),401)
+ assert.equal(await send(1,['bug'],'1'),204)
+ await send(2,[],'2')
+ await send(2,[],'2')
+ await send(2,['bug'],'3')
+ const events=await store.read('a/b')
+ assert.equal(events.length,3)
+ assert.deepEqual(replay(events),{observed:2,predictions:1,tested:1,hits:1})
+ await store.purge('a/b')
+ assert.equal((await store.read('a/b')).length,0)
+})
