@@ -1,6 +1,22 @@
 # ◈ RepoPilot
 
-A read-only triage inbox for public GitHub projects. Check why reports match before you ask a contributor for more information.
+**[Open the live dashboard](https://lakshya716.github.io/RepoPilot/)** · [Test runs](https://github.com/lakshya716/RepoPilot/actions)
+
+Enter a public GitHub repository, for example `nodejs/node`. The dashboard reads public data without signing in. Review decisions never write to GitHub.
+
+## AI analysis
+
+A weighted nearest-neighbor classifier learns labels from earlier issue numbers in the sample. It compares token sets and weights the five closest qualifying examples by squared cosine similarity. Select a proposed label to use it as a local example for later reports. Reset clears that choice. Snapshot agreement uses current text and labels, which can change over time. It does not measure future accuracy.
+
+**Run semantic analysis** downloads Transformers.js and MiniLM from jsDelivr and Hugging Face. The browser computes embeddings and shows up to three earlier reports above 0.65 cosine similarity. Network access and WebAssembly are required. No provider key required. Treat all suggestions as leads for human review.
+
+## Automation
+
+This repository automatically tries to label newly opened issues. To enable it in your project, copy [triage.yml](.github/workflows/triage.yml) to the same path and [automation.mjs](automation.mjs) and [triage.mjs](triage.mjs) to the root of the default branch. Enable GitHub Actions. No personal token needed. Disable the workflow in Actions to stop it.
+
+Only open, unlabeled issues from non-bot accounts qualify. A title rule must match bug, documentation, enhancement or question among the first 100 existing labels. Only one label is added. No comments, closures or code changes. Remove the issues trigger to use manual runs only. In Actions → RepoPilot triage → Run workflow, select the default branch and enter an issue number. Preview is the manual default. Apply adds the label. Remove an incorrect label in GitHub. The workflow uses deterministic rules independently of the dashboard model.
+
+## Offline demo and public issue review
 
 **[Download the standalone dashboard](https://raw.githubusercontent.com/lakshya716/RepoPilot/main/index.html)** — save the file as index.html and open it locally. Or clone this repository and open index.html. No installation, token or AI account required.
 
@@ -32,6 +48,6 @@ Add a failing example in test.mjs, edit triage.mjs, run node build.mjs and rerun
 
 ## Roadmap
 
-This alpha uses local rules. Planned work includes GitHub App webhook ingestion, optional model providers, historical evaluations with versioned snapshots and approval-gated GitHub actions.
+Future work includes a multi-tenant GitHub App, versioned snapshots and shared review queues.
 
 Apache-2.0

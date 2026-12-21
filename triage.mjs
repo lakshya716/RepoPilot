@@ -49,3 +49,36 @@ export async function sync(repo,get=fetch){
   const [items,labels]=await Promise.all([pages('issues?state=all&sort=created&direction=desc'),pages('labels?sort=created')])
   return analyze(items,labels.map(x=>x.name))
 }
+
+export function learn(rows, corrections=new Map()){
+  const prior=[]
+  let tested=0,hits=0
+  for(const row of [...rows].reverse()){
+    const i=row.issue, tokens=words(i)
+    const neighbors=prior.map(p=>{
+      const common=[...tokens].filter(w=>p.tokens.has(w))
+      const weight=common.length/Math.sqrt(tokens.size*p.tokens.size||1)
+      return {...p,weight,common}
+    }).filter(p=>p.common.length>=2&&p.weight>=.22).sort((a,b)=>b.weight-a.weight).slice(0,5)
+    const votes=new Map()
+    for(const p of neighbors) for(const label of p.labels)
+      votes.set(label,(votes.get(label)||0)+p.weight**2/p.labels.length)
+    const [label]=[...votes].sort((a,b)=>b[1]-a[1])[0]||[]
+    const actual=(i.labels||[]).map(l=>l.name)
+    row.prediction=label?{label,sources:neighbors.filter(p=>p.labels.includes(label)).map(p=>p.number)}:null
+    if(label&&actual.length){tested++;if(actual.includes(label)) hits++}
+    const corrected=corrections.get(i.number)
+    const labels=corrected?[corrected]:actual
+    if(labels.length) prior.push({tokens,labels,number:i.number})
+  }
+  return {tested,hits}
+}
+
+export function semantic(rows,vectors){
+  rows.forEach((row,i)=>{
+    row.semantic=rows.slice(i+1).map((older,k)=>({
+      number:older.issue.number,title:older.issue.title,
+      score:vectors[i].reduce((s,x,j)=>s+x*vectors[i+1+k][j],0)
+    })).filter(x=>x.score>=.65).sort((a,b)=>b.score-a.score).slice(0,3)
+  })
+}

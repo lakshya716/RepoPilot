@@ -6,6 +6,12 @@
 <header><strong><b>◈</b> RepoPilot</strong><small>● SHADOW MODE · READ ONLY</small></header>
 <h1>Triage inbox</h1><p>Compare open reports with earlier issues. Review decisions stay in this browser.</p>
 <form id="lookup"><input aria-label="Public GitHub repository" placeholder="owner/repository" required id="repo"><button>Analyze repository</button><button type="button" id="sample">Load demo</button></form>
+<section style="margin-top:20px;padding:18px;border:1px solid #38465b;border-radius:14px">
+<small>LOCAL AI · REPOSITORY MEMORY</small>
+<p id="performanceReport"></p>
+<button id="deep">Run semantic analysis</button> <a href="https://github.com/lakshya716/RepoPilot#automation">Set up automation ↗</a>
+<p id="progress" role="status">Optional MiniLM download (~25 MB plus runtime). Runs in this browser using Hugging Face and jsDelivr assets.</p>
+</section>
 <div id="stats" role="status"></div>
 <nav><input id="search" placeholder="Search issues" aria-label="Search issues"><select id="filter" aria-label="Filter reports"><option>All open</option><option>Pending</option><option>Related</option><option>Missing details</option><option>Reviewed</option></select><button id="save">Export JSON</button></nav>
 <main id="list"></main>
@@ -62,6 +68,39 @@ export async function sync(repo,get=fetch){
   return analyze(items,labels.map(x=>x.name))
 }
 
+export function learn(rows, corrections=new Map()){
+  const prior=[]
+  let tested=0,hits=0
+  for(const row of [...rows].reverse()){
+    const i=row.issue, tokens=words(i)
+    const neighbors=prior.map(p=>{
+      const common=[...tokens].filter(w=>p.tokens.has(w))
+      const weight=common.length/Math.sqrt(tokens.size*p.tokens.size||1)
+      return {...p,weight,common}
+    }).filter(p=>p.common.length>=2&&p.weight>=.22).sort((a,b)=>b.weight-a.weight).slice(0,5)
+    const votes=new Map()
+    for(const p of neighbors) for(const label of p.labels)
+      votes.set(label,(votes.get(label)||0)+p.weight**2/p.labels.length)
+    const [label]=[...votes].sort((a,b)=>b[1]-a[1])[0]||[]
+    const actual=(i.labels||[]).map(l=>l.name)
+    row.prediction=label?{label,sources:neighbors.filter(p=>p.labels.includes(label)).map(p=>p.number)}:null
+    if(label&&actual.length){tested++;if(actual.includes(label)) hits++}
+    const corrected=corrections.get(i.number)
+    const labels=corrected?[corrected]:actual
+    if(labels.length) prior.push({tokens,labels,number:i.number})
+  }
+  return {tested,hits}
+}
+
+export function semantic(rows,vectors){
+  rows.forEach((row,i)=>{
+    row.semantic=rows.slice(i+1).map((older,k)=>({
+      number:older.issue.number,title:older.issue.title,
+      score:vectors[i].reduce((s,x,j)=>s+x*vectors[i+1+k][j],0)
+    })).filter(x=>x.score>=.65).sort((a,b)=>b.score-a.score).slice(0,3)
+  })
+}
+
 const el=id=>document.getElementById(id)
 let rows=[],name='',request=0
 function add(parent,tag,value){
@@ -80,19 +119,35 @@ function decision(i){
   try{return localStorage.getItem(key(i))}catch{return memory.get(key(i))}
 }
 function render(){
+  const corrections=new Map()
+  for(const row of rows){
+    const d=decision(row.issue)
+    if(d?.startsWith('Label: ')) corrections.set(row.issue.number,d.slice(7))
+  }
+  const {hits,tested}=learn(rows,corrections)
+  el('performanceReport').textContent=tested?'Earlier examples predicted a current label on '+hits+' of '+tested+' labeled cases with a prediction. Snapshot comparison only.':'Learning from earlier labeled reports. No comparable labeled predictions yet. Keyword rules remain available.'
   const open=rows.filter(r=>r.issue.state==='open')
   const reviewed=open.filter(r=>decision(r.issue)).length
   el('stats').textContent=name+'   /   '+rows.length+' issues sampled · '+open.length+' open · '+reviewed+' reviewed · '+open.filter(r=>r.related.length).length+' with matches'
   const root=el('list')
   root.replaceChildren()
-  for(const {issue:i,kind,signal,label,missing,related} of open){
+  for(const {issue:i,kind,signal,label,missing,related,prediction,semantic:matches} of open){
     const d=decision(i)
-    if(![true,!d,related.length,missing.length,d][el('filter').selectedIndex])continue
+    if(![true,!d,related.length||matches?.length,missing.length,d][el('filter').selectedIndex])continue
     if(!(i.number+' '+i.title+' '+kind).toLowerCase().includes(el('search').value.toLowerCase()))continue
     const card=add(root,'article','')
     add(card,'small',kind.toUpperCase()+'  /  '+(d||'Pending'))
     link(add(card,'h2',''),i)
     add(card,'p',(signal?'Matched “'+signal+'”':'No rule matched')+' · '+(label?'Repository label: '+label:'No matching label'))
+    if(prediction){
+      add(card,'b','Learned label · '+prediction.label)
+      const evidence=add(card,'p','Based on ')
+      for(const number of prediction.sources)link(evidence,{number,title:' '})
+    }
+    for(const m of matches||[]){
+      add(card,'b','Semantic match · '+m.score.toFixed(2)+' cosine · ')
+      link(card,m)
+    }
     const details=add(card,'details','')
     add(details,'summary','Read report')
     add(details,'pre',i.body||'Empty description')
@@ -102,7 +157,8 @@ function render(){
       add(card,'p','Shared terms: '+prior.shared.slice(0,6).join(', '))
     }
     if(missing.length)add(card,'p','Suggested reply — Thanks for reporting this! Could you share '+missing.join(', ')+'?')
-    for(const action of d?['Reset']:['Accept','Reject']){
+    const suggestion=prediction?.label||label
+    for(const action of d?['Reset']:[suggestion?'Label: '+suggestion:'Accept','Reject']){
       add(card,'button',action).onclick=()=>{
         const k=key(i)
         action==='Reset'?memory.delete(k):memory.set(k,action)
@@ -114,6 +170,7 @@ function render(){
   if(!root.children.length)add(root,'p','No open issues match this view.')
 }
 function show(n,r){
+  el('progress').textContent='Optional MiniLM download (~25 MB plus runtime). Runs in this browser using Hugging Face and jsDelivr assets.'
   name=n;rows=r;el('search').value='';el('filter').selectedIndex=0;render()
 }
 el('sample').onclick=()=>{
@@ -134,6 +191,29 @@ el('save').onclick=()=>{
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([JSON.stringify({repository:name,rows:rows.map(r=>({...r,decision:decision(r.issue)}))},null,2)],{type:'application/json'}))
   a.download='triage.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+let model
+el('deep').onclick=async()=>{
+  const id=request, batch=rows, status=el('progress')
+  if(!batch.length)return
+  el('deep').disabled=true
+  try{
+    status.textContent='Loading MiniLM…'
+    const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2')
+    env.allowLocalModels=false
+    model??=await pipeline('feature-extraction','Xenova/all-MiniLM-L6-v2',{dtype:'q8',device:'wasm'})
+    const vectors=[]
+    for(let i=0;i<batch.length;i+=8){
+      if(id!==request)return
+      status.textContent='Encoding '+(i+1)+' / '+batch.length
+      const input=batch.slice(i,i+8).map(({issue})=>issue.title+' '+(issue.body||'').slice(0,400))
+      vectors.push(...(await model(input,{pooling:'mean',normalize:true})).tolist())
+    }
+    if(id!==request)return
+    semantic(batch,vectors);render()
+    status.textContent='Semantic scan complete · '+batch.filter(r=>r.semantic.length).length+' reports with earlier matches'
+  }catch(e){if(id===request)status.textContent='Model unavailable. Check network and WebAssembly support. '+e.message}
+  finally{el('deep').disabled=false}
 }
 el('sample').click()
 </script></html>
