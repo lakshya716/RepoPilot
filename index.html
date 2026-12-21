@@ -1,0 +1,139 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RepoPilot · Triage inbox</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1100px;padding:4vw;background:#101721;color:#eef4ff;font:16px/1.55 system-ui}header,form,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}strong{font-size:22px}b,a,small{color:#76e4cb}h1{font-size:clamp(32px,5vw,52px);margin:40px 0 0;letter-spacing:-.04em}p,summary{color:#b2bfd3}input,button,select{background:#1a2535;color:inherit;padding:11px 16px;border:1px solid #38465b;border-radius:9px;font:inherit;max-width:100%}input{flex:1;min-width:160px}button,summary,select{cursor:pointer}button:hover{border-color:#76e4cb}form button:first-of-type{background:#76e4cb;color:#102028;font-weight:bold}article{background:#192332;border:1px solid #304159;border-radius:16px;padding:24px;margin:15px 0;overflow-wrap:anywhere}h2{font-size:21px;margin:5px 0}a{text-decoration:none}a:hover{text-decoration:underline}nav{margin:30px 0 15px}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{letter-spacing:.08em}details{margin:12px 0}#stats{padding:14px 0;border-bottom:1px solid #38465b}
+</style>
+<header><strong><b>◈</b> RepoPilot</strong><small>● SHADOW MODE · READ ONLY</small></header>
+<h1>Triage inbox</h1><p>Compare open reports with earlier issues. Review decisions stay in this browser.</p>
+<form id="lookup"><input aria-label="Public GitHub repository" placeholder="owner/repository" required id="repo"><button>Analyze repository</button><button type="button" id="sample">Load demo</button></form>
+<div id="stats" role="status"></div>
+<nav><input id="search" placeholder="Search issues" aria-label="Search issues"><select id="filter" aria-label="Filter reports"><option>All open</option><option>Pending</option><option>Related</option><option>Missing details</option><option>Reviewed</option></select><button id="save">Export JSON</button></nav>
+<main id="list"></main>
+<script type="module">
+export const rules = [
+  ['bug', /\b(crash(?:es|ed)?|fails?|failed|broken|error|regression|exception|freeze|doesn't work)\b/i],
+  ['documentation', /\b(docs?|documentation|readme|typo)\b/i],
+  ['enhancement', /\b(add|support|feature|request|proposal|improve)\b/i],
+  ['question', /\b(how|where|why|question|help)\b|\?/i]
+]
+function words(issue) {
+  const tokens = (issue.title+' '+(issue.body||'').slice(0,500)).toLowerCase().match(/[\p{L}\d_]{3,}/gu)||[]
+  return new Set(tokens.filter(x=>!['the','and','for','when','with','this','that','from','steps','reproduce','expected','actual','behavior','version','environment','bug','report'].includes(x)))
+}
+
+export function analyze(items, labels) {
+  const history=[]
+  return items.filter(x=>!x.pull_request).sort((a,b)=>a.number-b.number).map(issue=>{
+    const body=issue.body||''
+    const [kind,pattern]=rules.find(([,r])=>r.test(issue.title))||
+      rules.find(([,r])=>r.test(body))||['unclassified']
+    const label=labels.find(l=>l.toLowerCase()===kind)
+    const missing=[]
+    if(kind==='bug'){
+      if(!/\b(1[.)] |run |open |click |navigate |install )/i.test(body)) missing.push('steps to reproduce')
+      if(!/\b(linux|windows|macos|android|ios|v?\d+\.\d+)\b/i.test(body)) missing.push('environment or version')
+      if(!/\b(expected|should)\b/i.test(body)) missing.push('expected behavior')
+    }
+    const tokens=words(issue)
+    const related=history.map(({tokens:old,issue:prior})=>{
+      const shared=[...tokens].filter(t=>old.has(t))
+      const score=shared.length/(old.size+tokens.size-shared.length||1)
+      return {number:prior.number,title:prior.title,state:prior.state,shared,score}
+    }).filter(x=>x.shared.length>=2&&x.score>=0.24).sort((a,b)=>b.score-a.score).slice(0,3)
+    history.push({tokens,issue})
+    return {issue,kind,label,signal:pattern?.exec(issue.title+' '+body)?.[0],missing,related}
+  }).reverse()
+}
+
+export async function sync(repo,get=fetch){
+  if(!/^[\w-]+\/[\w.-]+$/.test(repo)||repo.endsWith('/..')||repo.endsWith('/.')) throw Error('Enter owner/repository')
+  async function pages(path){
+    const rows=[]
+    for(let page=1;page<=3;page++){
+      const res=await get('https://api.github.com/repos/'+repo+'/'+path+'&per_page=100&page='+page)
+      if(!res.ok) throw Error('GitHub '+res.status+' — check repository visibility and API quota.')
+      const data=await res.json()
+      rows.push(...data)
+      if(data.length<100) break
+    }
+    return [...new Map(rows.map(x=>[x.id,x])).values()]
+  }
+  const [items,labels]=await Promise.all([pages('issues?state=all&sort=created&direction=desc'),pages('labels?sort=created')])
+  return analyze(items,labels.map(x=>x.name))
+}
+
+const el=id=>document.getElementById(id)
+let rows=[],name='',request=0
+function add(parent,tag,value){
+  const node=document.createElement(tag)
+  node.textContent=value
+  parent.append(node)
+  return node
+}
+function link(parent,i){
+  const a=add(parent,name==='Demo'?'span':'a','#'+i.number+' '+i.title)
+  if(name!=='Demo') a.href='https://github.com/'+name+'/issues/'+i.number
+}
+const memory=new Map()
+const key=i=>'rp:'+name+':'+i.number+':'+(i.updated_at||'')
+function decision(i){
+  try{return localStorage.getItem(key(i))}catch{return memory.get(key(i))}
+}
+function render(){
+  const open=rows.filter(r=>r.issue.state==='open')
+  const reviewed=open.filter(r=>decision(r.issue)).length
+  el('stats').textContent=name+'   /   '+rows.length+' issues sampled · '+open.length+' open · '+reviewed+' reviewed · '+open.filter(r=>r.related.length).length+' with matches'
+  const root=el('list')
+  root.replaceChildren()
+  for(const {issue:i,kind,signal,label,missing,related} of open){
+    const d=decision(i)
+    if(![true,!d,related.length,missing.length,d][el('filter').selectedIndex])continue
+    if(!(i.number+' '+i.title+' '+kind).toLowerCase().includes(el('search').value.toLowerCase()))continue
+    const card=add(root,'article','')
+    add(card,'small',kind.toUpperCase()+'  /  '+(d||'Pending'))
+    link(add(card,'h2',''),i)
+    add(card,'p',(signal?'Matched “'+signal+'”':'No rule matched')+' · '+(label?'Repository label: '+label:'No matching label'))
+    const details=add(card,'details','')
+    add(details,'summary','Read report')
+    add(details,'pre',i.body||'Empty description')
+    for(const prior of related){
+      add(card,'b',prior.state==='closed'?'Possible regression · ':'Similar report · ')
+      link(card,prior)
+      add(card,'p','Shared terms: '+prior.shared.slice(0,6).join(', '))
+    }
+    if(missing.length)add(card,'p','Suggested reply — Thanks for reporting this! Could you share '+missing.join(', ')+'?')
+    for(const action of d?['Reset']:['Accept','Reject']){
+      add(card,'button',action).onclick=()=>{
+        const k=key(i)
+        action==='Reset'?memory.delete(k):memory.set(k,action)
+        try{action==='Reset'?localStorage.removeItem(k):localStorage.setItem(k,action)}catch{}
+        render()
+      }
+    }
+  }
+  if(!root.children.length)add(root,'p','No open issues match this view.')
+}
+function show(n,r){
+  name=n;rows=r;el('search').value='';el('filter').selectedIndex=0;render()
+}
+el('sample').onclick=()=>{
+  request++
+  el('repo').value=''
+  show('Demo',analyze(['Login fails after browser refresh','Improve docs for local setup','Login fails after refresh','How do I export reports?','Crash on PDF export'].map((title,index)=>({title,number:index+1,state:index?'open':'closed',body:index===4?'Open export on Windows 11. Expected a file.':''})),['bug','documentation','question']))
+}
+el('lookup').onsubmit=async e=>{
+  e.preventDefault()
+  const id=++request,n=el('repo').value.trim().toLowerCase()
+  show(n,[])
+  el('stats').textContent='Reading GitHub…'
+  try{const result=await sync(n);if(request===id)show(n,result)}
+  catch(error){if(request===id)el('stats').textContent=error.message}
+}
+el('filter').onchange=el('search').oninput=render
+el('save').onclick=()=>{
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({repository:name,rows:rows.map(r=>({...r,decision:decision(r.issue)}))},null,2)],{type:'application/json'}))
+  a.download='triage.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+el('sample').click()
+</script></html>
